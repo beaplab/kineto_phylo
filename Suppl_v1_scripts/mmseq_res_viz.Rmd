@@ -1,0 +1,237 @@
+---
+title: "Blast_distr_viz"
+author: "Zavadska Daryna"
+date: "2024-11-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, echo=FALSE , message=FALSE}
+##upload packages
+library(stringr)
+library(openxlsx)
+library(data.table)
+library(magrittr)
+#library(GGally)
+#library(propr)
+library(data.table)
+library(ggplot2)
+library(reshape2)
+library(tidyverse)
+library(dplyr)
+library(plyr)
+#library(microshades)
+library(scales)
+library(ggbreak) 
+library(patchwork)
+library(ggpubr)
+library(gplots)
+#library(PerformanceAnalytics)
+
+```
+
+
+
+
+
+```{r}
+
+big_hit_table <- data.frame()
+# "_blastout_decontam_refG_out6.txt" can be obtained from decontamination BLAST process described in MASTER_commands_V2.sh
+for (file in list.files(pattern = "_ogRES_blast6", path = "/home/daryna/Data/phylo_rev/comm_og_search/ogRES", full.names = FALSE)) {
+  hits <- fread(paste0("/home/daryna/Data/phylo_rev/comm_og_search/ogRES/", file))
+  if(nrow(hits)==0)next
+  colnames(hits) <- c("qseqid", "sseqid", "pident", "length", "mismatch", "gapopen", "qstart", "qend", "sstart", "send", "evalue", "bitscore")
+
+hits$evalue <- as.numeric(hits$evalue)
+hits$pident <- as.numeric(hits$pident)
+
+####!!!! MODIFY THE LINES BELOW SO THEY MATCH YOUR FILE NAMING SHEME
+query <- str_remove(file, ".fas_mafft.*")
+#query <- str_remove(query, "_sp_renamed.*")
+#query <- str_remove(query, ".fa_mafft.*")
+#uncomment below for debug
+#print(query)
+
+    contaminant <- str_remove(file, ".*queryprofileDB_")
+    contaminant <- str_remove(contaminant, "_ogRES_blast6")
+
+#uncomment below for debug
+#print(query)
+#print(contaminant)    
+
+hits$source_tr <- contaminant
+hits$query <- query
+big_hit_table <- rbind(big_hit_table, hits)
+
+}
+
+
+
+```
+
+
+pid distr overall
+
+```{r}
+
+ggplot(big_hit_table, aes(pident))+geom_histogram()+geom_vline(xintercept=0.5, colour = "red")+
+  facet_wrap(~query, scales = "free_y")+
+    theme_classic() 
+ggsave("tmp.pdf", width = 20, height = 20)
+?geom_vline
+
+
+#pid cutoff = 0.75
+```
+
+
+
+```{r}
+
+big_hit_table_filtered <- big_hit_table[ big_hit_table$pident > 0.5 &  big_hit_table$evalue < 0.01 , c("source_tr", "sseqid" , "query" ) ]
+
+
+big_hit_table_filtered$sseqid_renamed <- str_replace_all(big_hit_table_filtered$sseqid, ":", "_")
+
+
+big_hit_table_filtered$names_merged <- paste(big_hit_table_filtered$source_tr, big_hit_table_filtered$sseqid_renamed, sep = "_")
+
+
+
+
+
+ggplot(big_hit_table_filtered, aes(source_tr, sseqid))+geom_point()+    theme_classic() +
+  facet_wrap(~query, scales = "free_y")+theme(axis.text.y = element_blank() )
+  
+ggsave("tmp.pdf", width = 20, height = 20)
+
+
+count <- count(big_hit_table_filtered, vars = c("source_tr", "query") )
+
+ggplot(count, aes(query,source_tr))+
+  geom_tile(aes( fill = freq ) )+theme_classic()+
+ theme(axis.text.x = element_text(angle = 90, hjust = 1) )+scale_fill_viridis_c()
+ggsave("tmp.png", width = 20, height = 7)
+
+
+ggplot(count, aes(freq))+
+  geom_histogram()+theme_classic()+scale_x_log10()
+
+
+
+
+
+count$freq_factor <- NA
+count$freq_factor[count$freq > 1] <- "more than 1"
+count$freq_factor[count$freq == 1] <- "1"
+  
+species_occ <- count(count[count$freq_factor=="1",], vars = c("query") )
+
+ggplot(species_occ, aes(freq))+geom_vline(xintercept=35, colour = "coral2")+
+  geom_histogram()+theme_classic()
+
+
+unique(species_occ$query[species_occ$freq > 35])
+
+phylo_all <- big_hit_table_filtered[big_hit_table_filtered$query %in% species_occ$query[species_occ$freq > 35], ]
+
+
+count_proteomes_filt <- count[count$query %in% species_occ$query[species_occ$freq > 35], ]
+
+
+ggplot(count_proteomes_filt, aes(query,source_tr))+
+  geom_point(aes(colour = freq_factor ) )+theme_classic()+
+ theme(axis.text.x = element_text(angle = 90, hjust = 1), panel.grid.major.y = element_line(colour = "grey60", linewidth = 0.3)  )
+ggsave("PF_homolog_occ.png", width = 20, height = 7)
+
+
+
+fwrite(phylo_all, "phylo_all_hits.tsv", sep = "\t", row.names = FALSE, col.names = FALSE)
+
+
+```
+
+
+
+```{r}
+initial_set <- fread("/home/daryna/Data/phylo_rev/comm_og_search/orthogroups_v2/initial_OG_set_v2/ids_initial_OG_set_v2.tsv", header = FALSE)
+
+initial_set$V2 <- str_remove(initial_set$V2, ">")
+
+initial_set[na.omit(match(phylo_all$names_merged, initial_set$V2))]
+
+unique(initial_set$V1[na.omit(match(phylo_all$names_merged, initial_set$V2))])
+
+
+```
+
+
+```{r}
+
+initial_set <- fread("/home/daryna/Data/phylo_rev/comm_og_search/orthogroups_v2/OG_set_after_manual_check_v2/ids_aftercheck_OG_set_v2.tsv", header = FALSE)
+
+initial_set$V2 <- str_remove(initial_set$V2, ">")
+
+initial_set[na.omit(match(phylo_all$names_merged, initial_set$V2))]
+
+unique(initial_set$V1[na.omit(match(phylo_all$names_merged, initial_set$V2))])
+
+
+hits_u <- unique(phylo_all[, c("names_merged", "query", "source_tr")])
+
+
+matching_OGs <- merge(initial_set, hits_u,  by.x = "V2", by.y = "names_merged", all = FALSE, allow.cartesian = TRUE)
+setnames(matching_OGs, "source_tr", "species")
+
+
+
+#matching_OGs <- initial_set[na.omit(match(big_hit_table_filtered$names_merged, initial_set$V2))]
+#matching_OGs$query <-big_hit_table_filtered$query[na.omit(match(matching_OGs$V2, big_hit_table_filtered$names_merged ))]
+#matching_OGs$species <-big_hit_table_filtered$source_tr[na.omit(match(matching_OGs$V2, big_hit_table_filtered$names_merged ))]
+
+
+ggplot(matching_OGs, aes(species, V2))+geom_point(aes(colour = as.factor(V1)))+    theme_classic() +
+  facet_wrap(~query, scales = "free_y")+theme(axis.text.y = element_blank(), legend.position = "none" )
+ggsave("tmp.pdf", width = 20, height = 20)
+
+
+
+unique(matching_OGs$query)
+
+
+
+
+
+count_checked <- count(matching_OGs, vars = c("species", "query") )
+
+count_checked$freq_factor <- NA
+count_checked$freq_factor[count_checked$freq > 2] <- "more than 1"
+count_checked$freq_factor[count_checked$freq == 2] <- "1"
+  
+ggplot(count_checked, aes(query,species))+
+  geom_point(aes(colour = freq_factor ) )+theme_classic()+
+ theme(axis.text.x = element_text(angle = 90, hjust = 1), panel.grid.major.y = element_line(colour = "grey60", linewidth = 0.3) )
+ggsave("tmp.png", width = 12, height = 7)
+
+
+
+#count_checked$freq_factor[which(unique(count_checked$freq_factor))] <- "0"
+
+species_occurence <- count(count_checked[count_checked$freq_factor==1,], vars = c("query") )
+
+
+
+unique(species_occurence$query[species_occurence$freq > 35])
+#intersect(unique(species_occurence$query), unique(species_occ$query[species_occ$freq > 30]) )
+
+
+```
+
+
+
+
+
